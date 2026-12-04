@@ -157,6 +157,14 @@ every list — after that same Period's `start`. Parsing is lenient (HAPI `DateT
 `2026-03` resolve), and an unmapped type, absent field or unparseable value returns null with a
 counter incremented, leaving the caller to fall back to the envelope time.
 
+Each candidate is a dot-separated path into the resource (`effectiveDateTime`, `period.start`,
+`verification.verificationDate`). An array met on the way is followed into each element, and when a
+path leads to several dates the latest is taken: a source sends the whole resource again each time
+it changes, so the newest date is the change the event reports. That is how a `Consent` resolves to when it was
+verified once it has been: `verification.verificationDate`, then `dateTime`. Its `dateTime` is when it
+was proposed, which a verified Consent still carries, so reading `dateTime` alone dated a consent's
+verification to the moment it was requested.
+
 It is here because two services need the same answer from the same payload: the Collector Service
 stamps `inbound_event_log.event_time` with it, and the Matcher Service bases a completed step's
 `completed_at` — and therefore its SLA verdict and every dependent step's due date — on it. They held
