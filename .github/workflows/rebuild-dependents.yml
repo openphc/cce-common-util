@@ -83,21 +83,38 @@ jobs:
           gh run watch "${RUN_ID}" -R "${REPO}" --interval 30 --exit-status
 
   # The service workflows deploy only on their own pushes, never on a dispatch, so the rollout is
-  # requested here — once, after every image is pushed, rather than once per service.
+  # requested here, after every image is pushed: one deploy per rebuilt service, as each service's own
+  # trigger-deploy does, so only these services restart. deploy-scripts keeps deploy.yml on its release
+  # branches only (main dropped it in release-2.0.0), so the dispatch names this run's release line;
+  # deploy.yml waits for the registry itself before rolling a named service.
   trigger-deploy:
+    name: Deploy ${{ matrix.repo }}
     needs: rebuild
     runs-on: ubuntu-latest
     if: success()
+    strategy:
+      # One service failing to deploy must not cancel the others
+      fail-fast: false
+      matrix:
+        repo: [ cce-matcher-service, cce-collector-service, cce-step-sla-service, cce-protocol-service ]
     env:
       GH_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+      REPO: openphc/${{ matrix.repo }}
+      REF: ${{ github.ref_name }}
     steps:
+      - name: Skip a service without this release line
+        id: branch
+        run: |
+          if gh api "repos/${REPO}/branches/${REF}" --silent 2>/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::${REPO} has no '${REF}' branch — nothing was rebuilt, nothing to deploy"
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Trigger deploy-scripts workflow_dispatch
+        if: steps.branch.outputs.exists == 'true'
         run: |
           gh api --method POST \
             /repos/openphc/deploy-scripts/actions/workflows/deploy.yml/dispatches \
-            --input - <<'JSON'
-          {
-            "ref": "main",
-            "inputs": { "target_env": "dev" }
-          }
-          JSON
+            -f ref="${REF}" -f "inputs[target_env]=dev" -f "inputs[service]=${{ matrix.repo }}"
